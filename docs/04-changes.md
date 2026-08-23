@@ -3217,6 +3217,217 @@ lint 与 HEAD 逐数对齐。
 
 ---
 
+## R-67 · PPTX 导出带图片打不开 + 字体缺失提示
+
+> **没有 R-66。** 那个编号被 [16-workflow-redesign.md](./16-workflow-redesign.md) §九
+> 占着（执行纪律第二阶段：守卫③ 限流不自旋 + 守卫④ reflectRender 页级参数 +
+> 断线短路 + pageIndex 寻址），**规划了但还没实施**，仍挂在下面的待完成表里。
+> 编号跳过不是漏记。
+
+### 图片：整个文件被判损坏
+
+`pptxgenjs` 判断图片类型**只切 path 字符串，从不看 Content-Type**，而
+`asset://<sha256>` 按决策 E 解析出的地址**没有扩展名**。两者一撞出两种坏：
+
+- `addImage` 取末段 `.` 后缀，无点则原样返回整串 sha256 → 产出
+  `<Default Extension="<64位hash>" ContentType="image/<hash>"/>`，图打不开
+- `background` 对整个 URL `split('.')`，**被域名里的点切中**，扩展名变成
+  `com/rabbit/<hash>`；而背景图的 `rel.type` 正好是 `'image'`，被写
+  `[Content_Types].xml` 的 `rel.type !== 'image'` 判断**整个跳过** ——
+  这些 part 一条内容类型声明都没有，违反 OPC 强制约束，
+  PowerPoint 判**整个文件损坏**
+
+**R-57 底图上线之前 deck 里没有背景图**，所以这个事故此前一直表现成
+「悄悄少一张图」，直到有了背景图才升级成「打不开」。
+
+改法：导出前预取字节转 data URL（`pptxgenjs` 对 data URL 是读 MIME 的），
+背景额外带 `path: preencoded.<ext>`（`addBackgroundDefinition` 不看 data 的 MIME，
+不给一律当 png）。新增 `ensureContentTypes` **出厂前自查每个 part**，
+缺声明能补则补、补不了如实报出来。
+
+顺带修掉三处：`pptxgenjs` 内部 `Promise.all` 会让一张图失败拖垮整份导出，
+改为各自兜住异常；catch 里补上真实错误（原先只有一句「导出失败」，无从排查）；
+`try` 从拼页阶段就开始包并用 `finally` 释放 `exporting`，
+否则拼页抛异常会留下**永不消失的加载遮罩**。
+
+### 字体：那个名字世上根本不存在
+
+deck 里存的 `LXGWNeoXiHei` 是**本项目自己发明的 `@font-face` 别名**（按文件名生成），
+被原样写进 `<a:latin/ea/cs typeface>` —— 世上没有这个字体，必然提示缺失。
+
+新增 `FONT_FAMILY_ALIASES`，值从 `src/assets/fonts/*.woff2` 的 **name 表**里读出
+（nameID 16 优先、platform 3 / lang 0x409），所以得意黑是 Smiley Sans、
+霞鹜文楷带 GB Screen 后缀 —— **换字体文件时必须重读 name 表再更新**。
+
+但名字对不等于对方装了。导出对话框加「替换为系统字体」开关（默认开），
+按风格归类替换：黑体类→苹方、宋体类→宋体、楷体类→楷体，
+拉丁→Arial / Georgia / Courier New（两个平台都预装）。中文那几行是
+**macOS 一侧的选择** —— 中文没有两边都在的字体名，**给 Windows 用户导出需改那几行**。
+
+### 同批清出的工作区改动（独立提交 `3de34cf`）
+
+不属于导出修复，是当时工作区里既有的改动，整理成独立提交：
+
+- `llm.ts` / `reasoning.ts`：**关掉 openai 的 `structuredOutputs` / `strictSchemas`**。
+  SDK 按模型名给 gpt-5 / o 系列的每个函数 schema 加 `strict: true`，而严格 schema
+  要求 `required` 覆盖全部 properties —— 本项目工具大量用 Zod `optional()`，
+  在兼容中转站上会**在请求发出前就被拒**。关掉的只是 schema 严格标记，
+  不影响运行时校验与推理能力
+- `imageGenerate.ts` / `schema.ts` / [docs/15](./15-image2-transparency.md)：
+  OpenAI Images **不接受任意 `aspect_ratio`**，只认 1024x1024 / 1536x1024 /
+  1024x1536 / auto。新增 `openAiImageSize()` 把幻灯片比例映射到这三个预设
+- `admin.ts` / `AssetSettings.vue`：生图连通测试**按 flavor 分叉** —— gemini 改用
+  纯绿底提示词并在本地跑一次 `chromaKey`，返回抠图前后两张图与可用性判据；
+  openai 仍走原生透明通道判断
+- `ornamentTool.ts`：提示词改为要求模型必须用 `addElement` 写回**完整**图片元素
+  （补 id / type / rotate / fixedRatio），避免只拿到 src 不落 deck
+
+### 判据
+
+R-67 新增 33 条：`configs/__tests__/font.test.ts` **14**、
+`utils/__tests__/exportAssets.test.ts` **12**（预取与 data URL 转换，
+一张失败不拖垮整份）、`utils/ooxml/__tests__/contentTypes.test.ts` **7**
+（缺声明能补则补、补不了如实报）。`3de34cf` 另加 4 条
+（`imageGenerate` 3 + `reasoning` 1）。
+
+### 实测
+
+deck 79（15 张底图）：**修复前 15 个 part 缺内容类型，修复后 0 个**；
+字体 265 处全部翻译，开关开 / 关分别产出 PingFang SC / Songti SC 与
+LXGW Neo XiHei / Source Han Sans CN VF。图片侧已由使用者实测通过。
+
+**提交时「替换为系统字体」这个 UI 开关本身未在浏览器中点测** ——
+与下一轮同样的缺口，而 R-68 的四个坑正是这么漏出去的。
+
+---
+
+## R-68 · 对话框粘贴 / 上传图片让模型识图（一次最多九张）
+
+决策者要的是：对话框里能粘贴或上传图片，让模型看着图说话。图片
+**只作为给模型看的材料，不进 deck** —— 它是这一句话的上下文，不是文稿的内容。
+存对象存储、走 `asset://`，复用既有的压缩与内容寻址去重。
+
+### 上传（`POST /api/assets/upload`）
+
+- **认字节头，不认扩展名也不认 Content-Type** —— 后两者都是客户端说了算的
+- 压到长边 **1568**：视觉输入在这个量级之上不再有收益，只是烧 token。
+  搜图 / 生图那条路仍用各自的 `assetSources.maxEdgePx`（那些图要铺满整页，
+  对分辨率的要求不一样），**刻意不共用**这个常量
+- 15MB 上限挡在压缩**之前**：`decodeImage` 是纯 JS 同步实现，
+  真去解一张 200MB 的 PNG 会把整个进程卡住
+- 把 `assetTools.ts` 里私有的 `storeBytes()` 提成 `runtime/assetIngest.ts`。
+  **提取而非复制**：那段代码里「ext 传空串」和「hash 取 key 最后一段」都是
+  写错了不会报错的约定，复制一份以后只会改一边。新文件刻意不碰库，
+  于是它有判据可写
+
+### 消息链路
+
+`turnMemory` 的 user content 从 `string` 放宽为 `string | UserContentPart[]`。
+
+- **库里存 `asset://` 原串**（决策 E）：换桶 / 挂 CDN 后旧会话跟着走；
+  也因此一张图在字符预算里只占一行字，不会把历史挤掉（存 base64 就会）
+- 解析器**由调用方注入**，不在 `turnMemory` 里 import `assetConfig` ——
+  那个模块拉 `bun:sqlite`，一旦引入这个文件就再也不能在 vitest 里裸跑，
+  而「能裸跑」是它所有判据的前提
+- 进模型前由 `runtime/imageFetch.ts` 把字节取回来内联（为什么见下面第 4 个坑）
+
+### 三道闸门
+
+- `ws/handler`：9 张上限 + `asset://<64位hex>` 文法校验。**这里才是约束** ——
+  绕过前端直发 WS 一样不能突破；`pipeline` 因此不重复校验
+- `pipeline`：带图但模型不支持视觉时当场回一句说得清的话，不把请求打到模型
+  （打过去只会拿回 provider 的一句 400，用户不知道该去哪改）
+- `GET /user/capabilities`：模型能读图**且**存储配好，一次算清给前端置灰用。
+  不让前端自己拿 models + preferences 推算 —— `inspectRoleModel` 才是
+  「用户偏好 → 角色默认」这条规则的权威，算出两份不一致时错的是没人看的那份。
+  `assetStorageReady` 与 `imageCapabilityAvailable` 分开：后者还要求开着搜图或
+  生图开关，合并会让管理员关掉搜图连带关掉用户上传，而这两件事没关系
+
+### 前端
+
+AgentPanel 加粘贴、上传按钮、待发送缩略图（可删 / 转圈 / 失败重试）。
+有文字**或**有图都能发；还在上传时不让发（会把正在传的图悄悄漏掉）。
+超出九张只收前面的并说一声，不静默丢弃。没改 TextArea —— `@paste` 靠
+Vue 3 的 attrs 透传自动落到原生 textarea 上；粘贴只在真收到图片时
+`preventDefault`，否则会把粘贴的文字一起吞掉。
+
+### 判断错过的地方 —— 五个坑
+
+第一版交付时写了一句「**UI 未在浏览器中点测，接线由类型检查保证**」。
+之后修的四个 bug **全部落在 UI 接线层，且全部是类型检查抓不到的**：
+
+| # | 症状 | 根因 |
+|---|---|---|
+| 1 | 上传入口永远置灰，控制台一行线索都没有 | `services/index.ts` 引的是**带响应拦截器**的 axios 实例（`return response.data`），拿到的就是响应体，但类型仍写着 `AxiosResponse` —— `res.data.imageInput` 编译得过、运行时抛，又被 `refreshCapabilities` 的**空 catch** 吞成一句「无法确认模型能力」。`App.vue:199` 就写着这个坑的教训（第十八轮踩过一次），照样又踩了进去 |
+| 2 | 整块 AgentPanel 起不来，表现成「传不了图」 | `v-tooltip="cond ? img.error : undefined"` —— 指令直接读 `binding.value.content`，**抛在 mounted 钩子里**，于是整个组件树塌掉 |
+| 3 | 后端日志显示上传成功，前台不出缩略图也发不出去 | `pendingImages.value.push(obj)` 存进去的是**原始对象**，从数组读出来的才是响应式代理。持原始引用改 `state`，值确实变了（共享同一个 target），但**一个依赖都不会被触发** → `uploadingCount` 永远停在 1 |
+| 4 | provider 报 `Unable to download content from the provided URL` | 第一版给模型的是 **URL**，等于要求中转站自己出网下载我们的 COS 地址。桶是公有读的、画布上那张图好好的 —— 问题在 provider 那一端，我们看不见也修不了 |
+
+第 4 个的改法是**内联字节**，把「送达」变回我们自己的责任：我们的服务器取得到，
+就一定送得到模型。`ImagePart` 从 `{ image: URL }` 改成
+`{ image: Uint8Array, mimeType? }`，取图放在**单独的 `runtime/imageFetch.ts`**
+（`turnMemory` 必须保持同步纯函数 —— 那是它能在 vitest 里裸跑的前提）。
+顺带修掉一个会当场爆预算的地方：`messageChars` 原本对 content 数组直接
+`JSON.stringify`，而 `Uint8Array` 会被展开成 `{"0":255,"1":216,…}`，
+一张图几百万字符 → 预算瞬间超限、整份历史被丢光只剩最后一轮。
+现在图片按固定权重（1000 字符）记账。
+
+**第 5 个坑是这一轮的记录本身漏掉的，补记时才发现。**
+`imageFetch.test.ts` 用了 `vi.stubGlobal` / `vi.unstubAllGlobals`，而
+`server/src/**/__tests__/` 下的文件**被两个 runner 扫**（根 `vitest` 的 include
+带 `server/src/**`，`server/` 目录下的 `bun test` 也扫同一批）。bun 的 vi
+兼容层没有这两个 API，后果是：
+
+- 根 `npx vitest run` → 这 11 条全绿
+- `cd server && bun test` → **这 11 条全红**，退出码 1
+
+而且 `afterEach` 是文件级的，连不碰 fetch 的 `collectImageRefs` 四条也一起陪葬。
+当时报的「共 1934 个测试通过」只是根 vitest 那半边 —— **验收只跑了一半，
+另一半从 R-65 的 1456 全绿变成 11 fail，没人看见**。这正是那条
+「全绿的检查器和没有检查器是一回事」的实例，只不过这次错的不是检查器，
+**是验收方式本身**。
+
+改法：不用 runner 专属 API，手工存取 `globalThis.fetch`，两个 runner 都真的跑它。
+
+顺带记一个骗过人的细节：`bun test 2>&1 | tail` 拿到的退出码是 **tail 的**，
+永远是 0。看管道尾巴不能代替看退出码。
+
+### 判据
+
+R-68 全部判据 48 条：
+
+| 文件 | 条数 | 守什么 |
+|---|---|---|
+| `runtime/__tests__/assetIngest.test.ts` | 8 | 提取出来的入桶逻辑 |
+| `runtime/__tests__/turnMemoryImages.test.ts` | 12 | 字节形状的历史组装。含三条安全网：没有 `blocksJson` 的用户行逐字段还是老样子、不带图时给不给 resolver 结果一致、老会话不长出 images 字段 |
+| `runtime/__tests__/imageFetch.test.ts` | 11 | 一张失败不影响另一张、0 字节算失败不进表、同一引用只取一次 |
+| `directive/__tests__/tooltip.test.ts` | 8 | 空值退化成空串（此前这个共享指令一个测试都没有） |
+| `views/Editor/__tests__/pendingImages.test.ts` | 5 | 含**负对照**：固定住「持原始引用改，computed 看不见」这个坏行为 |
+| `store/__tests__/hydrateLog.test.ts` | +4 | 重开会话时图片块的还原 |
+
+跑过的负对照（都真的改坏源文件再跑，改完 `grep` 确认改动落到了文件上）：
+
+- `tooltip.ts` 的 `contentOf` 改回旧写法 → 4 条空值断言全红、4 条正常用法仍绿
+- `imageFetch.ts` 去掉 dedup + 去掉 0 字节检查 → **两个 runner 都是 9 pass / 2 fail**，
+  红的正是那两条。「同一引用只取一次」变红同时证明 spy 真被调用过 ——
+  手工 stub 确实生效，bun 那边不是「文件被跳过」的假绿
+
+全量（补记时重跑）：根 `npx vitest run` **1959**（65 文件）、server `bun test`
+**1490**（47 文件，修复前是 1479 pass / 11 fail）、`npm run build`、
+`npm run type-check`、`npx tsc --noEmit -p server/tsconfig.json` 全部 exit 0；
+第五道闸门也走了 —— 从 `server/` 目录实起后端，`GET /api/assets/base-url`
+回 401（未鉴权，路由已挂上）。
+
+### 实测
+
+- 上传：真图 hash 与原文件一致（去重生效）；3000×2000 缩到 1568×1045 且 COS 回取 200；
+  文本伪装 `.png` / 缺字段 / 非 multipart / 16MB / 未鉴权分别得到 415 / 400 / 400 / 413 / 401
+- 闸门：WS 传 10 张被挡、传非法引用被过滤
+- 取图：真实 COS 439235 字节 + `image/jpeg` 内联，`image instanceof URL === false`
+- **端到端由决策者在浏览器里手测通过**（补记时确认）
+
+---
+
 ## 待完成
 
 > 下面这张表是**当前**的权威清单。其中 agent 相关的多项已被
@@ -3242,7 +3453,7 @@ lint 与 HEAD 逐数对齐。
 | ~~图片资产存储~~ | ~~对象存储（S3/R2）~~ —— **第十七轮已完成**：腾讯云 COS，桶 / CORS / 内容寻址全部实测通过 | ✅ |
 | **generateIconSet 图标表工具** | docs/15 §四-②：语义清单 → 透明底 N×N 图标表 → alpha 连通域切片 → 图标资产。R-62 已通透明通道与请求形状，只差这个工具和切片纯函数 | 中 |
 | **edits 提取式剥层（image2 逆向）** | docs/15 §四-③：从渲染截图提取框架/图标层。官方总结说 edits 双侧支持 `background: transparent` + alpha `mask` —— 绿幕不再是必要条件，但「框架图承载结构 vs 质感」的红线边界仍需先定 | 低 |
-| **调研摄入** | 方案已定，见 [13-queue-reflect-ingest.md](./13-queue-reflect-ingest.md) §四§五。**摄入的验收标准是「几乎所有材料都能吃」**（pdf / txt / 图片 / word / md / json / 网页 url），按「解析在哪」分三档：浏览器侧（jszip 已在树里 + pdfjs）/ 服务端（URL 抓取）/ 模型（图片与扫描件）。搜索照抄 `imageSearch.ts` 那套：付费 provider 首选 + 一档免 key 兜底 | **高** |
+| **调研摄入** | 方案已定，见 [13-queue-reflect-ingest.md](./13-queue-reflect-ingest.md) §四§五。**摄入的验收标准是「几乎所有材料都能吃」**（pdf / txt / 图片 / word / md / json / 网页 url），按「解析在哪」分三档：浏览器侧（jszip 已在树里 + pdfjs）/ 服务端（URL 抓取）/ 模型（图片与扫描件）。搜索照抄 `imageSearch.ts` 那套：付费 provider 首选 + 一档免 key 兜底。**「模型」那一档 R-68 已经铺好**：上传端点 + `asset://` + 字节内联进模型的链路都在，摄入要做的是把入口从图片扩到别的格式 | **高** |
 | ~~**`agent.confirm` 接上去**~~ | **R-61 已完成**：`askUser` 确认闸门全链路（后端工具 + ws + 面板「是/否」按钮 + 90 秒超时），prompt 有「确认闸门」节 | ✅ |
 | **R-66 · 执行纪律第二阶段** | [16-workflow-redesign.md](./16-workflow-redesign.md) §九：守卫③ 限流不自旋（拒绝后本回合禁用、配额耗尽本任务禁用，倒计时不再出现在结果里）+ 守卫④ reflectRender 页级参数 + 断线短路 + pageIndex 寻址 | 中 |
 | ~~渲染后反思~~ | 11 号 D3。**R-52 已完成**：`reflectRender` 工具 + 离屏测量 + 独立配置的视觉复核模型。判据与负对照见 13 号文档 §三 | ✅ |
