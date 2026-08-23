@@ -3428,6 +3428,84 @@ R-68 全部判据 48 条：
 
 ---
 
+## R-69 · 前端工作区第一步：双模式外壳 + Tailwind token 体系
+
+决策者要按 Manus 的 Agent 工作区范式重做整个前端。方向与七轮计划见
+[17-frontend-workspace.md](./17-frontend-workspace.md)，这里只记本轮。
+
+定下的方向：**双模式**（对话工作区 ⇄ 编辑器，一键切）、**深色外壳 + 浅色画布**、
+**208 个组件全量迁 Tailwind**（含 Mobile / Screen）、**常驻窄导航**、
+右栏是 **PPT 产物区而不是沙箱**。上游 PPTist 代码从此全部可动。
+
+### 右栏为什么不是沙箱
+
+Manus / OpenHands 右栏是 noVNC 浏览器 + 终端 + 代码树。rabbit 的 agent 工具是
+`applyLayout` / `setTheme` / 搜图生图 / `reflectRender` —— **它不跑 shell 也不开网页**。
+用户想看的是幻灯片在长出来，不是终端在滚。四个 Tab（画布 / 大纲 / 素材 / 导出）
+全部由现有后端事件驱动，本轮**零后端改动**。
+
+### Tailwind 接入的两个坑
+
+1. **不能 `@import "tailwindcss"`** —— 那一行连 preflight（全局 CSS reset）一起引进来，
+   而 192 个组件、11409 行既有样式全都建立在浏览器默认值上，引入等于当场全部改形。
+   迁移期只取 theme 与 utilities 两层，R-75 清零后再评估
+2. **token 不能叫 `text-*` / `border-*`** —— Tailwind 按 token 名生成类名，
+   `--color-text-primary` 会变成 `text-text-primary`。改用排版术语 `ink-*` / `line-*`，
+   这个丑会出现在 208 个组件里，只有一次改名的机会
+
+### 判断错过的地方 —— 两个都是判据自己抓出来的
+
+| # | 问题 | 根因 |
+|---|---|---|
+| 1 | **两套主题解析成了同一份** | `indexOf('.dark')` 命中的是 `@custom-variant dark (&:where(.dark, .dark *))` 那一行，往后找到的 `{` 是 `@theme` 的。后果是「键集合一致」永远绿、深色下的对比度全拿浅色值在测 —— **全绿且全是假的**。补了一条「两套值必须真的不同」的安全网 |
+| 2 | 品牌红在深底上够不上正文门槛 | `#d14424` 对比度只有 **4.1**（门槛 4.5）；`border-strong` 两套都不到 3.0。按算出来的门槛调值，不靠眼睛 —— 深色主题最常见的翻车就是「设计稿里看着没事」 |
+
+第 1 个尤其值得记：**错的不是颜色，是判据自己**。一个把两个块读成同一份的解析器，
+会让所有断言都通过。安全网必须盯着「输入真的是两份」这件事本身。
+
+### 判据（92 条）
+
+| 判据 | 条数 | 守什么 |
+|---|---|---|
+| `utils/__tests__/themeTokens.test.ts` | 60 | token 契约 + WCAG 对比度（正文 4.5 / 非文本 3.0），**直接读 `theme.css` 那个唯一权威解析**，不在 TS 里复制一份值 |
+| `store/__tests__/workspace.test.ts` | 14 | 存储里的垃圾一律回落；**切模式不碰 deck 与会话**（拿真 `agentStore` 跑，不搓假对象） |
+| `utils/__tests__/slideOutline.test.ts` | 18 | deck 里没有标题字段，只能取最靠上的那段文字；取不到给空串，**不编假标题** |
+
+**跑过负对照**（真改坏 `theme.css` 再跑，改完 grep 确认落盘）：删掉 dark 的一个键
++ 把 `ink-secondary` 压到接近底色 → 契约与对比度各自变红、退出码 1，其余 55 条仍绿。
+
+### 迁移进度计量（`npm run style-audit`）
+
+新脚本，把「还剩多少没迁」变成每轮能记的数字 —— 没有它，进度只能靠感觉，
+而感觉一定偏乐观。**R-69 基线**：
+
+```
+vue 组件总数 216 · 其中还带 <style> 192（88.9%）· 10582 行
+独立 .scss 9 个 / 827 行 · 待迁总计 11409 行
+```
+
+大头：`views/Editor` 5100 行、`components` 1636 行、`views/components` 1443 行。
+
+### 本轮刻意不做
+
+`AgentPanel` **一行没改**，对话栏原样嵌它（外面包一层浅色孤岛过渡）。
+那 157 行渲染模板带一套分组折叠逻辑，拆它属于 UI 接线改动 ——
+而 R-68 刚用四个 bug 证明这类坑只在浏览器里现形。顺序是先建截图判据再拆，
+排在 R-70。
+
+### 验证
+
+产物里确认工具类真的生成（**build 绿不等于 Tailwind 扫得到源文件**）：
+`.bg-surface-base{background-color:var(--color-surface-base)}`，`.dark` 覆盖齐全。
+
+全量：根 `npx vitest run` **2051**（68 文件，+92）、server `bun test` **1490**、
+`npm run build`、`npm run type-check`、`npx tsc --noEmit -p server/tsconfig.json`
+全部 exit 0。零 server 改动，第六道闸门（后端实起）跳过。
+
+**UI 未在浏览器中点测** —— 这正是 R-70 要先建截图判据的原因。
+
+---
+
 ## 待完成
 
 > 下面这张表是**当前**的权威清单。其中 agent 相关的多项已被
