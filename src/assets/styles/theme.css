@@ -1,0 +1,134 @@
+/**
+ * Design token —— **唯一权威**（R-69，见 docs/17-frontend-workspace.md §四）
+ *
+ * 值只在这个文件里写一次。判据（`utils/__tests__/themeTokens.test.ts`）直接读这个
+ * 文件解析，不在 TS 里复制一份 —— 复制一份以后只会改一边。
+ *
+ * token 用**排版术语**命名：`ink-*` 是文字、`line-*` 是描边。不叫 text / border
+ * 是因为 Tailwind 会按 token 名生成类名，那样就成了 `text-text-primary`、
+ * `border-border-subtle` —— 这个丑会出现在 208 个组件里。
+ *
+ * ## 为什么不 `@import "tailwindcss"`
+ *
+ * 那一行会连 **preflight**（Tailwind 的全局 CSS reset）一起引进来，
+ * 而这个项目有 208 个组件、约 11767 行既有样式全都建立在浏览器默认值之上。
+ * 引入 preflight 等于当场把它们全部改形 —— 而且是那种「哪里都不对但说不上来」的坏。
+ *
+ * 所以迁移期只取 theme 与 utilities 两层。等 R-75 全量迁完、老样式清零之后，
+ * 再单独一轮评估要不要开 preflight。**在那之前谁也别加这一行。**
+ */
+
+@layer theme, base, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+/**
+ * 深色靠 `.dark` 类，不用 `prefers-color-scheme` —— 用户要能手动切，
+ * 而且「跟随系统」本身只是切换器的一个选项，不该是唯一实现方式。
+ */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/**
+ * 浅色 = 默认。值延续现有品牌：`$themeColor: #d14424`、`$textColor: #41464b`、
+ * `$borderColor: #e5e7eb` —— 迁移期新旧组件并排时不会撞色。
+ */
+@theme {
+  /* 外壳 */
+  --color-surface-base: #ffffff;
+  --color-surface-raised: #f9fafb;
+  --color-surface-sunken: #f3f4f6;
+  --color-surface-overlay: #ffffff;
+
+  /**
+   * subtle 是**装饰性分隔线**，strong 是**承担识别功能的边框**
+   * （输入框、选中态、焦点环）。只有后者受 3:1 判据约束 ——
+   * 拿 3:1 卡分隔线会逼出一堆过重的线条，那不是无障碍，那是丑。
+   */
+  --color-line-subtle: #e5e7eb;
+  --color-line-strong: #838c9a;
+
+  --color-ink-primary: #41464b;
+  --color-ink-secondary: #5c636c;
+  --color-ink-muted: #6b7280;
+  --color-ink-disabled: #8b929e;
+  --color-ink-inverse: #ffffff;
+
+  --color-accent-default: #d14424;
+  --color-accent-hover: #b93a1d;
+  --color-accent-contrast: #ffffff;
+
+  --color-state-success: #15803d;
+  --color-state-warning: #b45309;
+  --color-state-danger: #dc2626;
+  --color-state-info: #1d4ed8;
+
+  /**
+   * 画布区的底。**不参与主题切换的语义**：它永远是「衬托白色幻灯片的中性灰」，
+   * 深色下也只是压暗一档，绝不能让幻灯片本身变色 —— 用户在这里调的配色
+   * 要和导出后一致（docs/17 §四）。
+   */
+  --color-canvas-backdrop: #f3f4f6;
+
+  /**
+   * agent 七种事件的身份色。**一眼可分**是硬要求：
+   * 面板上七种条目交替出现，靠颜色 + 左边框 + 图标三重区分。
+   * 只靠色相在深色下会糊成一团，所以判据同时管对比度。
+   */
+  --color-agent-text: #41464b;
+  --color-agent-reasoning: #6d28d9;
+  --color-agent-tool: #0e7490;
+  --color-agent-plan: #a16207;
+  --color-agent-ask: #c2410c;
+  --color-agent-asset: #be185d;
+  --color-agent-status: #6b7280;
+
+  /* 圆角。$borderRadius 是 2px，工作区外壳用大一档，画布相关沿用小的 */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica,
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Arial, sans-serif;
+}
+
+/**
+ * 深色外壳。画布仍是浅的 —— `--color-canvas-backdrop` 在这里只压暗一档，
+ * 幻灯片本体的白由 deck 数据决定，不受主题影响。
+ */
+.dark {
+  --color-surface-base: #0f1115;
+  --color-surface-raised: #171a21;
+  --color-surface-sunken: #0a0c10;
+  --color-surface-overlay: #1c2029;
+
+  --color-line-subtle: #262b36;
+  --color-line-strong: #6a7385;
+
+  --color-ink-primary: #e6e9ef;
+  --color-ink-secondary: #b6c0d0;
+  --color-ink-muted: #9aa4b6;
+  --color-ink-disabled: #737d8f;
+  --color-ink-inverse: #0f1115;
+
+  /* 品牌红在深底上要提亮：#d14424 原色对比度只有 4.1，够不上正文门槛 */
+  --color-accent-default: #f2795a;
+  --color-accent-hover: #f79075;
+  --color-accent-contrast: #1a0d08;
+
+  --color-state-success: #4ade80;
+  --color-state-warning: #fbbf24;
+  --color-state-danger: #f87171;
+  --color-state-info: #7dabff;
+
+  --color-canvas-backdrop: #1a1d24;
+
+  --color-agent-text: #e6e9ef;
+  --color-agent-reasoning: #c4b5fd;
+  --color-agent-tool: #67e8f9;
+  --color-agent-plan: #fcd34d;
+  --color-agent-ask: #fdba74;
+  --color-agent-asset: #f9a8d4;
+  --color-agent-status: #9aa4b6;
+}

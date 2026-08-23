@@ -2,6 +2,12 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
 
+// R-69 · design token + Tailwind 的 theme/utilities 两层（**不含 preflight**，
+// 原因见文件头注释）。放在最前面：它声明 @layer 顺序，而 layer 里的规则
+// 优先级低于下面那些不在 layer 里的老 scss —— 迁移期这正是我们要的，
+// 老组件不会被工具类悄悄改形
+import '@/assets/styles/theme.css'
+
 import 'prosemirror-view/style/prosemirror.css'
 import 'animate.css'
 import '@/assets/styles/animation-extra.scss' // R-07: 补齐 animate.css 缺失的 12 个效果，须在 animate.css 之后

@@ -12,10 +12,20 @@
     @openSettings="showSettings = true"
   />
 
-  <!-- 编辑器 -->
+  <!--
+    工作区。R-69 起桌面端进的是 `Workspace` 而不是 `Editor` ——
+    它是外壳，里面按模式切「对话」或「编辑器」，而 `Editor` 原封不动嵌在后者里。
+    常驻导航挂在外壳上，所以换文稿、换会话都不用退回列表页。
+  -->
   <template v-else-if="slides.length">
     <Screen v-if="screening" />
-    <Editor v-else-if="_isPC" @backToList="closeDeck" @openSettings="showSettings = true" @saveDeck="saveDeck" />
+    <Workspace
+      v-else-if="_isPC"
+      @backToList="closeDeck"
+      @openSettings="showSettings = true"
+      @saveDeck="saveDeck"
+      @selectDeck="openDeck"
+    />
     <Mobile v-else />
   </template>
 
@@ -37,7 +47,7 @@ import { setAssetBaseUrl } from '@/utils/assetUrl'
 import Auth from './views/Auth/index.vue'
 import DeckList from './views/DeckList/index.vue'
 import Settings from './views/Settings/index.vue'
-import Editor from './views/Editor/index.vue'
+import Workspace from './views/Workspace/index.vue'
 import Screen from './views/Screen/index.vue'
 import Mobile from './views/Mobile/index.vue'
 import FullscreenSpin from '@/components/FullscreenSpin.vue'

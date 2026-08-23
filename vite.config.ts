@@ -2,6 +2,7 @@ import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import type { UserConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
 import Icons from 'unplugin-icons/vite'
 import { FileSystemIconLoader } from 'unplugin-icons/loaders'
 import IconsResolver from 'unplugin-icons/resolver'
@@ -12,6 +13,9 @@ export default defineConfig({
   base: '',
   plugins: [
     vue(),
+    // R-69 · Tailwind v4 走自己的插件管线，与下面 css.preprocessorOptions 里的
+    // scss 互不干涉 —— 迁移期两套样式共存（docs/17 §五）
+    tailwindcss(),
     Components({
       dirs: [],
       resolvers: [
