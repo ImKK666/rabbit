@@ -22,11 +22,22 @@ const okResponse = (bytes: Uint8Array, contentType = 'image/jpeg') => ({
   arrayBuffer: () => Promise.resolve(bytes.buffer),
 })
 
-afterEach(() => vi.unstubAllGlobals())
+/**
+ * 手工换 `globalThis.fetch`，**不用 `vi.stubGlobal` / `vi.unstubAllGlobals`**。
+ *
+ * 这个文件被两个 runner 扫：根 `npx vitest run`（`vite.config.ts` 的 include
+ * 带 `server/src/**`）和 `server/` 目录下的 `bun test`。bun 的 vi 兼容层
+ * 只有 fn / spyOn / mock 那几个，没有 stubGlobal —— 用了的后果是
+ * **根 vitest 全绿、bun test 这一文件 11 条全红**，而且 afterEach 是文件级的，
+ * 连不碰 fetch 的 collectImageRefs 也一起陪葬。R-68 就是这么漏出去的。
+ */
+const realFetch = globalThis.fetch
+const stubFetch = (impl: unknown) => { globalThis.fetch = impl as typeof globalThis.fetch }
+afterEach(() => { globalThis.fetch = realFetch })
 
 describe('fetchImages', () => {
   it('取回字节与 Content-Type', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(okResponse(new Uint8Array([1, 2, 3])))))
+    stubFetch(vi.fn(() => Promise.resolve(okResponse(new Uint8Array([1, 2, 3])))))
 
     const { images, failures } = await fetchImages([`asset://${HASH_A}`], resolveUrl)
 
@@ -39,7 +50,7 @@ describe('fetchImages', () => {
 
   // 这条是核心：provider 那边一张图的失败绝不能变成整轮对话的失败
   it('一张失败不影响另一张', async () => {
-    vi.stubGlobal('fetch', vi.fn((url: string) =>
+    stubFetch(vi.fn((url: string) =>
       url.includes(HASH_A)
         ? Promise.reject(new Error('connect ETIMEDOUT'))
         : Promise.resolve(okResponse(new Uint8Array([9])))))
@@ -53,7 +64,7 @@ describe('fetchImages', () => {
   })
 
   it('HTTP 错误码算失败，且带上状态码', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ...okResponse(new Uint8Array()), ok: false, status: 404 })))
+    stubFetch(vi.fn(() => Promise.resolve({ ...okResponse(new Uint8Array()), ok: false, status: 404 })))
 
     const { images, failures } = await fetchImages([`asset://${HASH_A}`], resolveUrl)
 
@@ -63,7 +74,7 @@ describe('fetchImages', () => {
 
   // 空字节进了表就等于把坏数据送给模型 —— 必须算失败
   it('0 字节算失败，不进表', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(okResponse(new Uint8Array(0)))))
+    stubFetch(vi.fn(() => Promise.resolve(okResponse(new Uint8Array(0)))))
 
     const { images, failures } = await fetchImages([`asset://${HASH_A}`], resolveUrl)
 
@@ -73,7 +84,7 @@ describe('fetchImages', () => {
 
   it('解析不出地址的引用不发请求', async () => {
     const spy = vi.fn()
-    vi.stubGlobal('fetch', spy)
+    stubFetch(spy)
 
     const { failures } = await fetchImages(['asset://pending/t1'], () => '')
 
@@ -84,7 +95,7 @@ describe('fetchImages', () => {
   // 内容寻址下同一张图跨轮复用是常态，重复下载是白花的钱和时间
   it('同一引用只取一次', async () => {
     const spy = vi.fn(() => Promise.resolve(okResponse(new Uint8Array([1]))))
-    vi.stubGlobal('fetch', spy)
+    stubFetch(spy)
 
     await fetchImages([`asset://${HASH_A}`, `asset://${HASH_A}`, `asset://${HASH_A}`], resolveUrl)
 
@@ -92,7 +103,7 @@ describe('fetchImages', () => {
   })
 
   it('没有 Content-Type 时 mimeType 留空，交给 SDK 自己嗅', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(okResponse(new Uint8Array([1]), ''))))
+    stubFetch(vi.fn(() => Promise.resolve(okResponse(new Uint8Array([1]), ''))))
 
     const { images } = await fetchImages([`asset://${HASH_A}`], resolveUrl)
 
