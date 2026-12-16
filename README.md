@@ -59,6 +59,3 @@ npm run build        # type-check + 构建
 **AGPL-3.0** —— 本仓库包含 [PPTist](https://github.com/pipipi-pikachu/PPTist)
 的修改版本作为底座。fork 来源、修改记录与第三方参考出处见 [NOTICE](./NOTICE)。
 
-> ⚠️ AGPL 的传染性覆盖网络服务。若要闭源商用，需先向 PPTist 作者取得独立授权
-> —— 这是本项目当前最大的未决风险，见 [03-architecture.md](./docs/03-architecture.md)
-> 的决策 C。
